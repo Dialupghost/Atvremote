@@ -57,10 +57,39 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
+
+      # If anything above failed, leave the relevant log lines as a comment
+      # on this commit so failures are diagnosable from the GitHub API.
+      - name: Post failure log as commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LOG="$RUNNER_TEMP/gradle.log"
+          OUT="$RUNNER_TEMP/comment.md"
+          {
+            echo "### CI failure output — run ${{ github.run_id }}"
+            echo
+            echo '```text'
+            if [ -f "$LOG" ]; then
+              grep -iE "(^e:|error:|failed|exception|failure:)" "$LOG" | tail -n 100
+              echo "----- last lines -----"
+              tail -n 40 "$LOG"
+            else
+              echo "(no gradle log captured)"
+            fi
+            echo '```'
+          } > "$OUT"
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@"$OUT" || true
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
