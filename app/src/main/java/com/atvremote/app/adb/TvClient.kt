@@ -212,6 +212,10 @@ class TvClient(private val keyDir: File) {
                 "The TV did not answer in time. Check the IP address and that the TV is awake."
             e is java.net.UnknownHostException ->
                 "That address could not be found. Check the TV's IP address in Settings → Network."
+            raw.contains("Unexpected data from the TV") ->
+                "That address answered, but it didn't talk plain ADB. Use the TV's IP with port 5555 and enable Network debugging in Developer options (the port shown on the Wireless debugging screen uses a newer protocol)."
+            raw.contains("Unexpected packet during handshake") || raw.contains("rejected the connection") ->
+                "The TV replied unexpectedly while connecting. Details: $raw"
             else -> "Connection failed: $raw"
         }
     }

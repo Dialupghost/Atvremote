@@ -85,8 +85,39 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
     /**
      * Connects and authenticates. [onAuthPromptShown] is called when the box
      * is waiting for the user to accept the pairing prompt on the TV screen.
+     *
+     * Some vendor adbd builds are picky about the initial CNXN payload or the
+     * advertised buffer size and answer with a FAIL packet (or close the
+     * connection). If that happens before any AUTH exchange we transparently
+     * retry with a different CNXN shape on a fresh socket, which covers the
+     * wide variety of Android TV box firmwares. Failures are reported with
+     * the offending packet's details so problems are diagnosable.
      */
     fun connect(host: String, port: Int, connectTimeoutMs: Int = 6000, onAuthPromptShown: () -> Unit = {}) {
+        val attempts = cnxAttempts()
+        var lastFailure: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            try {
+                connectOnce(host, port, connectTimeoutMs, attempt, onAuthPromptShown)
+                return
+            } catch (e: Exception) {
+                lastFailure = e
+                disconnectQuietly()
+                val retryable = (e as? HandshakeException)?.retryable == true
+                if (!retryable || index == attempts.lastIndex) throw e
+                // else: try the next CNXN shape on a fresh socket
+            }
+        }
+        throw lastFailure ?: IOException("Could not connect to the TV")
+    }
+
+    private fun connectOnce(
+        host: String,
+        port: Int,
+        connectTimeoutMs: Int,
+        attempt: CnxAttempt,
+        onAuthPromptShown: () -> Unit
+    ) {
         disconnectQuietly()
         val newSocket = Socket()
         newSocket.tcpNoDelay = true
@@ -96,35 +127,53 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
         input = newSocket.getInputStream()
         output = newSocket.getOutputStream()
 
-        // 1) Open with our version / buffer size and a simple identity payload.
-        //    We deliberately do not advertise shell_v2, which keeps the classic
-        //    byte-stream shell protocol (much simpler and universally supported).
-        val cnxnPayload = (
-            "host::$userName;" +
-                "ro.product.name=$userName;" +
-                "ro.product.model=$userName;" +
-                "device=$userName\u0000"
-            ).toByteArray(Charsets.UTF_8)
-        sendPacket(AdbCommands.CNXN, A_VERSION, A_MAX_DATA, cnxnPayload)
+        // Open with our version / buffer size and identity payload. We
+        // deliberately do not advertise shell_v2, which keeps the classic
+        // byte-stream shell protocol (simpler, universally supported).
+        sendPacket(AdbCommands.CNXN, A_VERSION, attempt.maxData, attempt.payload)
 
-        // 2) Authenticate: the box sends a token; we answer with a signature.
-        //    If it does not recognise our key yet, it sends a fresh token and
-        //    expects our public key instead (which triggers the on-TV prompt).
-        //    After the key is accepted it sends one more token, answered with
-        //    a signature again. The alternating loop below mirrors adbd's
-        //    state machine and handles all of these orderings.
+        // Authenticate: the box sends a token; we answer with a signature.
+        // If it does not recognise our key yet, it sends a fresh token and
+        // expects our public key instead (which triggers the on-TV prompt).
+        // After the key is accepted it sends one more token, answered with
+        // a signature again. The alternating loop mirrors adbd's state
+        // machine and handles all of these orderings.
         val streamIn = input ?: throw IOException("No input stream")
+        newSocket.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
         var authStep = 0
+        var sawAuth = false
         var authenticated = false
         while (!authenticated) {
-            val packet = AdbPacketCodec.readPacket(streamIn)
-                ?: throw IOException("Connection closed during ADB handshake")
+            val packet = try {
+                AdbPacketCodec.readPacket(streamIn)
+            } catch (e: IllegalArgumentException) {
+                // Bytes that are not a valid ADB packet at all: whatever is
+                // listening on that port is not speaking plain ADB (for
+                // example it is the Android 11+ wireless-debugging TLS port).
+                throw HandshakeException(
+                    "Unexpected data from the TV during handshake (${e.message}). " +
+                        "Is that the TV's plain ADB port (usually 5555)?",
+                    retryable = false
+                )
+            } catch (e: java.net.SocketTimeoutException) {
+                throw HandshakeException(
+                    "The TV didn't reply during handshake (timed out)",
+                    retryable = !sawAuth
+                )
+            } ?: throw IOException("Connection closed during ADB handshake")
             when (packet.command) {
                 AdbCommands.CNXN -> {
                     if (packet.arg1 > 0) remoteMaxData = packet.arg1
                     authenticated = true
                 }
+                AdbCommands.FAIL -> {
+                    throw HandshakeException(
+                        "The TV rejected the connection (FAIL): ${payloadPreview(packet.payload)}",
+                        retryable = !sawAuth
+                    )
+                }
                 AdbCommands.AUTH -> {
+                    sawAuth = true
                     if (packet.arg0 != AdbCommands.AUTH_TOKEN) {
                         throw IOException("Unexpected AUTH packet (arg0=${packet.arg0})")
                     }
@@ -140,13 +189,57 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
                         sendPacket(AdbCommands.AUTH, AdbCommands.AUTH_RSA_PUBLIC, 0, key.publicKeyPayload(userName))
                     }
                 }
-                else -> throw IOException("Unexpected packet during handshake: ${packet.command}")
+                else -> {
+                    throw HandshakeException(
+                        "Unexpected packet during handshake: ${describePacket(packet)}",
+                        retryable = !sawAuth
+                    )
+                }
             }
         }
 
+        newSocket.soTimeout = 0
         isConnected = true
         val reader = Thread({ readerLoop() }, "adb-reader").apply { isDaemon = true }
         reader.start()
+    }
+
+    private class CnxAttempt(val maxData: Int, val payload: ByteArray)
+
+    private class HandshakeException(message: String, val retryable: Boolean) : IOException(message)
+
+    private fun cnxAttempts(): List<CnxAttempt> {
+        val kv = "ro.product.name=$userName;ro.product.model=$userName;device=$userName"
+        fun bytes(text: String): ByteArray = text.toByteArray(Charsets.UTF_8)
+        return listOf(
+            // Clean key=value shape with a conservative buffer size first.
+            CnxAttempt(4096, bytes("host::$kv;features=\u0000")),
+            // Original shape (bare name token, 1 MiB buffer).
+            CnxAttempt(A_MAX_DATA, bytes("host::$userName;$kv\u0000")),
+            // Minimal shape.
+            CnxAttempt(4096, bytes("host::features=\u0000"))
+        )
+    }
+
+    private fun describePacket(packet: AdbPacket): String {
+        val name = when (packet.command) {
+            AdbCommands.AUTH -> "AUTH"
+            AdbCommands.CLSE -> "CLSE"
+            AdbCommands.CNXN -> "CNXN"
+            AdbCommands.FAIL -> "FAIL"
+            AdbCommands.OKAY -> "OKAY"
+            AdbCommands.OPEN -> "OPEN"
+            AdbCommands.WRTE -> "WRTE"
+            else -> "0x${packet.command.toUInt().toString(16)}"
+        }
+        return "$name arg0=${packet.arg0} arg1=${packet.arg1} payload=\"${payloadPreview(packet.payload)}\""
+    }
+
+    private fun payloadPreview(payload: ByteArray): String {
+        if (payload.isEmpty()) return ""
+        val text = payload.toString(Charsets.UTF_8)
+        val cleaned = text.map { ch -> if (ch.isISOControl()) '.' else ch }.joinToString("")
+        return cleaned.take(80)
     }
 
     /** Opens a stream to [destination] (e.g. "shell:" or "exec:wm size") and waits for OKAY. */
@@ -291,5 +384,6 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
     private companion object {
         const val A_VERSION: Int = 0x01000000
         const val A_MAX_DATA: Int = 1024 * 1024
+        const val HANDSHAKE_READ_TIMEOUT_MS: Int = 10_000
     }
 }
