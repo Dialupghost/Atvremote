@@ -518,6 +518,16 @@ private fun AddDeviceForm(holder: RemoteHolder) {
                 Text(error!!, fontSize = 13.sp, color = Palette.Danger)
             }
 
+            if (port.isNotBlank() && port != "5555") {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Note: Network debugging normally uses port 5555. A different port (like 37193) usually comes from the newer Wireless debugging screen, which needs a different pairing method — if connecting fails, try port 5555.",
+                    fontSize = 12.5.sp,
+                    color = Palette.Warning,
+                    lineHeight = 17.sp
+                )
+            }
+
             Spacer(Modifier.height(16.dp))
             GradientButton(
                 modifier = Modifier.fillMaxWidth(),

@@ -212,12 +212,14 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
         val kv = "ro.product.name=$userName;ro.product.model=$userName;device=$userName"
         fun bytes(text: String): ByteArray = text.toByteArray(Charsets.UTF_8)
         return listOf(
-            // Clean key=value shape with a conservative buffer size first.
+            // Mirrors the official ADB client: "host:<serial>:features=<list>".
+            CnxAttempt(4096, bytes("host:$userName:features=\u0000")),
+            // Same with an empty serial.
+            CnxAttempt(4096, bytes("host::features=\u0000")),
+            // Clean key=value shape with a conservative buffer size.
             CnxAttempt(4096, bytes("host::$kv;features=\u0000")),
             // Original shape (bare name token, 1 MiB buffer).
-            CnxAttempt(A_MAX_DATA, bytes("host::$userName;$kv\u0000")),
-            // Minimal shape.
-            CnxAttempt(4096, bytes("host::features=\u0000"))
+            CnxAttempt(A_MAX_DATA, bytes("host::$userName;$kv\u0000"))
         )
     }
 
