@@ -1,7 +1,7 @@
 package com.atvremote.app.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -256,15 +256,17 @@ fun StatusPill(state: ConnState) {
         ConnState.DISCONNECTED -> Palette.TextSecondary to "Offline"
     }
     val transition = rememberInfiniteTransition(label = "statusPulse")
-    val pulseSpec: AnimationSpec<Float> =
-        if (state == ConnState.CONNECTED || state == ConnState.WAITING_AUTH) {
+    val pulsing = state == ConnState.CONNECTED || state == ConnState.WAITING_AUTH
+    val pulseSpec: InfiniteRepeatableSpec<Float> =
+        if (pulsing) {
             infiniteRepeatable(tween(1100), RepeatMode.Reverse)
         } else {
-            tween(1)
+            infiniteRepeatable(tween(1))
         }
     val pulse by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
+        initialValue = 0.7f,
+        // When not pulsing initial == target, so the dot stays still.
+        targetValue = if (pulsing) 1f else 0.7f,
         animationSpec = pulseSpec,
         label = "pulseAlpha"
     )
