@@ -5,13 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.math.BigInteger
 import java.nio.file.Files
 import java.security.KeyFactory
-import java.security.interfaces.RSAPublicKey
+import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
-import javax.crypto.Cipher
 
 class AndroidKeyTest {
 
@@ -49,20 +49,21 @@ class AndroidKeyTest {
             // Reload from disk and verify the signature with the public half.
             val reloaded = AndroidKey.loadOrCreate(dir)
             val der = File(dir, "adbkey.der").readBytes()
+            val exponent = BigInteger(File(dir, "adbkey.exp").readText().trim())
             val privateKey = KeyFactory.getInstance("RSA")
                 .generatePrivate(PKCS8EncodedKeySpec(der)) as java.security.interfaces.RSAPrivateKey
             val publicKey = KeyFactory.getInstance("RSA").generatePublic(
-                RSAPublicKeySpec(privateKey.modulus, privateKey.publicExponent)
-            ) as RSAPublicKey
-            val verifier = Cipher.getInstance("SHA1withRSA")
-            verifier.init(Cipher.VERIFY_MODE, publicKey)
+                RSAPublicKeySpec(privateKey.modulus, exponent)
+            )
+            val verifier = Signature.getInstance("SHA1withRSA")
+            verifier.initVerify(publicKey)
             verifier.update(token)
             assertTrue(verifier.verify(signature))
 
             // Re-signing with the reloaded key produces a valid signature too.
             val sig2 = reloaded.sign(token)
-            val verifier2 = Cipher.getInstance("SHA1withRSA")
-            verifier2.init(Cipher.VERIFY_MODE, publicKey)
+            val verifier2 = Signature.getInstance("SHA1withRSA")
+            verifier2.initVerify(publicKey)
             verifier2.update(token)
             assertTrue(verifier2.verify(sig2))
         } finally {

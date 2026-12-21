@@ -319,8 +319,8 @@ private fun AddAppDialog(holder: RemoteHolder, onDismiss: () -> Unit) {
                         unfocusedTextColor = Palette.TextPrimary,
                         focusedContainerColor = Palette.Surface,
                         unfocusedContainerColor = Palette.Surface,
-                        focusedBorderColor = Palette.Accent,
-                        unfocusedBorderColor = Palette.StrokeStrong,
+                        focusedIndicatorColor = Palette.Accent,
+                        unfocusedIndicatorColor = Palette.StrokeStrong,
                         cursorColor = Palette.Accent
                     )
                 )
@@ -338,8 +338,8 @@ private fun AddAppDialog(holder: RemoteHolder, onDismiss: () -> Unit) {
                         unfocusedTextColor = Palette.TextPrimary,
                         focusedContainerColor = Palette.Surface,
                         unfocusedContainerColor = Palette.Surface,
-                        focusedBorderColor = Palette.Accent,
-                        unfocusedBorderColor = Palette.StrokeStrong,
+                        focusedIndicatorColor = Palette.Accent,
+                        unfocusedIndicatorColor = Palette.StrokeStrong,
                         cursorColor = Palette.Accent
                     )
                 )

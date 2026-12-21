@@ -575,8 +575,8 @@ private fun RemoteTextField(
             unfocusedTextColor = Palette.TextPrimary,
             focusedContainerColor = Palette.Surface,
             unfocusedContainerColor = Palette.Surface,
-            focusedBorderColor = Palette.Accent,
-            unfocusedBorderColor = Palette.StrokeStrong,
+            focusedIndicatorColor = Palette.Accent,
+            unfocusedIndicatorColor = Palette.StrokeStrong,
             cursorColor = Palette.Accent,
             focusedLabelColor = Palette.Accent,
             unfocusedLabelColor = Palette.TextSecondary

@@ -1,6 +1,7 @@
 package com.atvremote.app.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -77,6 +79,7 @@ fun PressableBox(
         label = "pressScale"
     )
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     // pointerInput only restarts when its keys change, so always call the
     // latest lambdas through updated-state holders (important for keys whose
     // action changes, like the keyboard's symbol layer).
@@ -99,7 +102,7 @@ fun PressableBox(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         if (repeat) {
-                            val job = launch {
+                            val job = scope.launch {
                                 delay(380)
                                 while (isActive) {
                                     latestOnPressStart.value()
@@ -150,11 +153,12 @@ fun GradientButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     hapticsEnabled: Boolean = true,
+    height: Dp = 54.dp,
     onClick: () -> Unit
 ) {
     PressableBox(
         modifier = modifier
-            .height(54.dp)
+            .height(height)
             .clip(RoundedCornerShape(18.dp))
             .background(if (enabled) Palette.AccentGradient else Brush.linearGradient(listOf(Palette.SurfaceKey, Palette.SurfaceKey))),
         hapticsEnabled = hapticsEnabled,
@@ -252,14 +256,16 @@ fun StatusPill(state: ConnState) {
         ConnState.DISCONNECTED -> Palette.TextSecondary to "Offline"
     }
     val transition = rememberInfiniteTransition(label = "statusPulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = if (state == ConnState.CONNECTED || state == ConnState.WAITING_AUTH) {
+    val pulseSpec: AnimationSpec<Float> =
+        if (state == ConnState.CONNECTED || state == ConnState.WAITING_AUTH) {
             infiniteRepeatable(tween(1100), RepeatMode.Reverse)
         } else {
             tween(1)
-        },
+        }
+    val pulse by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = pulseSpec,
         label = "pulseAlpha"
     )
     val animatedDot by animateColorAsState(dotColor, label = "dotColor")

@@ -9,7 +9,7 @@ import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
-import javax.crypto.Cipher
+import java.security.Signature
 
 /**
  * Holds the RSA key pair this phone presents to TV boxes when pairing over ADB.
@@ -32,17 +32,20 @@ import javax.crypto.Cipher
  * Pure JVM (java.util.Base64 is available on Android API 26+) so it can be
  * unit-tested without a device.
  */
-class AndroidKey private constructor(private val privateKey: RSAPrivateKey) {
+class AndroidKey private constructor(
+    private val privateKey: RSAPrivateKey,
+    private val publicExponent: BigInteger
+) {
 
     private val publicKey: RSAPublicKey
-        get() = keyFactoryGeneratePublic(privateKey)
+        get() = keyFactoryGeneratePublic(privateKey, publicExponent)
 
     /** Signs an authentication token exactly the way adbd verifies it (SHA1withRSA). */
     fun sign(token: ByteArray): ByteArray {
-        val cipher = Cipher.getInstance("SHA1withRSA")
-        cipher.init(Cipher.SIGN_MODE, privateKey)
-        cipher.update(token)
-        return cipher.doFinal()
+        val signer = Signature.getInstance("SHA1withRSA")
+        signer.initSign(privateKey)
+        signer.update(token)
+        return signer.sign()
     }
 
     /** Returns `<base64 struct> <userName>` ready to embed in an AUTH payload. */
@@ -55,6 +58,8 @@ class AndroidKey private constructor(private val privateKey: RSAPrivateKey) {
 
     companion object {
         private const val FILE_NAME = "adbkey.der"
+        private const val EXP_FILE_NAME = "adbkey.exp"
+        private val DEFAULT_EXPONENT: BigInteger = BigInteger.valueOf(65537)
         private const val KEY_SIZE_BITS = 2048
 
         /** Loads the persisted private key, generating and storing one on first run. */
@@ -64,7 +69,8 @@ class AndroidKey private constructor(private val privateKey: RSAPrivateKey) {
                 try {
                     val spec = PKCS8EncodedKeySpec(file.readBytes())
                     val key = KeyFactory.getInstance("RSA").generatePrivate(spec) as RSAPrivateKey
-                    return AndroidKey(key)
+                    val exponent = readPersistedExponent(keyDir)
+                    return AndroidKey(key, exponent)
                 } catch (e: Exception) {
                     // Corrupt/unreadable key file: fall through and regenerate.
                     file.delete()
@@ -75,7 +81,14 @@ class AndroidKey private constructor(private val privateKey: RSAPrivateKey) {
             val pair = generator.generateKeyPair()
             val encoded = pair.private.encoded // PKCS#8 DER
             file.writeBytes(encoded)
-            return AndroidKey(pair.private as RSAPrivateKey)
+            val publicExponent = (pair.public as RSAPublicKey).publicExponent
+            // RSAPrivateKey does not expose the public exponent, so persist
+            // it next to the private key for rebuilding the public half.
+            try {
+                File(keyDir, EXP_FILE_NAME).writeText(publicExponent.toString())
+            } catch (_: Exception) {
+            }
+            return AndroidKey(pair.private as RSAPrivateKey, publicExponent)
         }
 
         /** Builds the 524-byte public key struct adbd expects (for a 2048-bit key). */
@@ -127,8 +140,17 @@ class AndroidKey private constructor(private val privateKey: RSAPrivateKey) {
             return out
         }
 
-        private fun keyFactoryGeneratePublic(privateKey: RSAPrivateKey): RSAPublicKey {
-            val spec = java.security.spec.RSAPublicKeySpec(privateKey.modulus, privateKey.publicExponent)
+        private fun readPersistedExponent(keyDir: File): BigInteger {
+            return try {
+                val expFile = File(keyDir, EXP_FILE_NAME)
+                if (expFile.exists()) BigInteger(expFile.readText().trim()) else DEFAULT_EXPONENT
+            } catch (_: Exception) {
+                DEFAULT_EXPONENT
+            }
+        }
+
+        private fun keyFactoryGeneratePublic(privateKey: RSAPrivateKey, exponent: BigInteger): RSAPublicKey {
+            val spec = java.security.spec.RSAPublicKeySpec(privateKey.modulus, exponent)
             return KeyFactory.getInstance("RSA").generatePublic(spec) as RSAPublicKey
         }
     }
