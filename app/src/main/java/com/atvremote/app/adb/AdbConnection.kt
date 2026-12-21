@@ -124,7 +124,8 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
         newSocket.keepAlive = true
         newSocket.connect(InetSocketAddress(host, port), connectTimeoutMs)
         socket = newSocket
-        input = newSocket.getInputStream()
+        val bufferedInput = java.io.BufferedInputStream(newSocket.getInputStream())
+        input = bufferedInput
         output = newSocket.getOutputStream()
 
         // Open with our version / buffer size and identity payload. We
@@ -138,8 +139,16 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
         // After the key is accepted it sends one more token, answered with
         // a signature again. The alternating loop mirrors adbd's state
         // machine and handles all of these orderings.
-        val streamIn = input ?: throw IOException("No input stream")
+        val streamIn = bufferedInput
         newSocket.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
+        // Peek at the first bytes the box sends back (without consuming them)
+        // so failures can say exactly what answered on this port — e.g. a
+        // TLS handshake record (16 03 ...) from Wireless debugging.
+        val firstBytes = try {
+            peekFirstBytes(streamIn)
+        } catch (e: java.net.SocketTimeoutException) {
+            throw HandshakeException("The TV didn't reply during handshake (timed out)", retryable = true)
+        }
         var authStep = 0
         var sawAuth = false
         var authenticated = false
@@ -150,8 +159,18 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
                 // Bytes that are not a valid ADB packet at all: whatever is
                 // listening on that port is not speaking plain ADB (for
                 // example it is the Android 11+ wireless-debugging TLS port).
+                val hex = firstBytes.joinToString(" ") { "%02x".format(it) }
+                val looksLikeTls = firstBytes.size >= 2 &&
+                    firstBytes[0] == 0x16.toByte() && firstBytes[1] == 0x03.toByte()
+                val hint = if (looksLikeTls) {
+                    " Those first bytes are a TLS handshake — this port belongs to Android's" +
+                        " Wireless debugging, which uses a different protocol than plain ADB." +
+                        " For Network debugging use port 5555."
+                } else {
+                    ""
+                }
                 throw HandshakeException(
-                    "Unexpected data from the TV during handshake (${e.message}). " +
+                    "Unexpected data from the TV during handshake (${e.message}; first bytes: $hex).$hint " +
                         "Is that the TV's plain ADB port (usually 5555)?",
                     retryable = false
                 )
@@ -235,6 +254,25 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
             else -> "0x${packet.command.toUInt().toString(16)}"
         }
         return "$name arg0=${packet.arg0} arg1=${packet.arg1} payload=\"${payloadPreview(packet.payload)}\""
+    }
+
+    /** Reads up to [count] bytes without consuming them (buffered peek). */
+    private fun peekFirstBytes(stream: java.io.BufferedInputStream, count: Int = 4): ByteArray {
+        val buf = ByteArray(count)
+        var read = 0
+        try {
+            stream.mark(count)
+            while (read < count) {
+                val n = stream.read(buf, read, count - read)
+                if (n == -1) break
+                read += n
+            }
+            stream.reset()
+        } catch (e: java.net.SocketTimeoutException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        return if (read == count) buf else buf.copyOf(read.coerceAtLeast(0))
     }
 
     private fun payloadPreview(payload: ByteArray): String {
