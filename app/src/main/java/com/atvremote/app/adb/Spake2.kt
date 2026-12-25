@@ -145,7 +145,7 @@ internal object Edwards25519 {
 }
 
 /** Common SPAKE2 party logic shared by the client (Alice) and the test-only Bob. */
-internal abstract class Spake2Party(
+abstract class Spake2Party(
     password: ByteArray,
     privateKeyOverride: ByteArray?,
     /** True for Alice (the pairing client); false for Bob (the TV). */

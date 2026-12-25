@@ -196,7 +196,7 @@ class AdbPairer(private val key: AndroidKey) {
 internal object HkdfSha256 {
 
     fun derive(ikm: ByteArray, salt: ByteArray?, info: ByteArray, length: Int): ByteArray {
-        val extractSalt = if (salt.isNullOrEmpty()) ByteArray(32) else salt
+        val extractSalt = if (salt == null || salt.isEmpty()) ByteArray(32) else salt
         val extractMac = Mac.getInstance("HmacSHA256")
         extractMac.init(SecretKeySpec(extractSalt, "HmacSHA256"))
         val prk = extractMac.doFinal(ikm)
@@ -206,7 +206,7 @@ internal object HkdfSha256 {
         val out = ByteArrayOutputStream(length)
         var previous: ByteArray = ByteArray(0)
         var counter = 1
-        while (out.size < length) {
+        while (out.size() < length) {
             expandMac.reset()
             expandMac.update(previous)
             expandMac.update(info)
