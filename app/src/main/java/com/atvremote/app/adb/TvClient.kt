@@ -63,6 +63,14 @@ class TvClient(private val keyDir: File) {
     @Volatile
     private var connection: AdbConnection? = null
 
+    /**
+     * True after a successful connection that used TLS (Wireless debugging)
+     * rather than plain ADB. Lets the UI remember the right mode per TV.
+     */
+    @Volatile
+    var connectedViaTls: Boolean = false
+        private set
+
     /** The interactive shell stream. Only touched from the command executor. */
     @Volatile
     private var shellStream: AdbStream? = null
@@ -168,6 +176,7 @@ class TvClient(private val keyDir: File) {
             return
         }
         connection = conn
+        connectedViaTls = conn.isTls
         backoffAttempt.set(0)
         setState(ConnState.CONNECTED, null)
         try {
@@ -201,9 +210,21 @@ class TvClient(private val keyDir: File) {
         }
     }
 
+    /**
+     * Pairs with a TV over wireless debugging using the 6-digit code shown on
+     * the TV ([port] is the TV's *pairing* port). Blocking; returns the TV's
+     * device GUID on success. Throws [PairingException] with a friendly message.
+     */
+    fun pairWithCode(host: String, port: Int, code: String): String {
+        return AdbPairer(key).pair(host, port, code)
+    }
+
     private fun friendlyError(e: Exception): String {
         val raw = e.message ?: e.javaClass.simpleName
         return when {
+            // Already-phrased TLS/pairing guidance from the handshake layer:
+            // show it verbatim instead of masking it as a generic timeout.
+            raw.contains("TLS", ignoreCase = true) -> raw
             raw.contains("Authentication failed", ignoreCase = true) ->
                 "Pairing was not accepted on the TV. Try again and press “Allow” on the TV screen."
             e is java.net.ConnectException || raw.contains("Connection refused", ignoreCase = true) ->

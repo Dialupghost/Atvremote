@@ -59,6 +59,13 @@ protocol directly — no PC, no extra server, nothing to install on the TV:
    `input text …` etc. through a long-lived ADB shell stream, falling back
    to one-shot exec streams if needed.
 
+Android 11+ boxes usually don't expose plain port 5555 — instead they offer
+**Wireless debugging**: a TLS 1.3 connection on a random-looking port,
+authorized by a certificate you pair with a 6-digit code. The app implements
+that protocol too (SPAKE2 pairing + mutual TLS, the same one AOSP's `adb`
+uses), so either flavor of box works. On a wireless-debugging port the
+handshake goes: `CNXN` → `STLS` → TLS → `CNXN` inside the encrypted tunnel.
+
 ### Enable network debugging on the box (one time)
 
 1. **Settings → Device Preferences** (or *About*) → tap **Build** 7 times to
@@ -73,6 +80,26 @@ protocol directly — no PC, no extra server, nothing to install on the TV:
 Both phone and TV must be on the same LAN/Wi-Fi. If the box sleeps with its
 network off, add its **MAC address** in the app and it will send a
 Wake-on-LAN packet before connecting.
+
+### Or: Wireless debugging with a pairing code (Android 11+)
+
+1. On the TV: **Settings → Network → Wireless debugging** → turn it on, then
+   tap **Pair with code**. The TV shows an **IP address**, a **pairing port**
+   and a **6-digit code** (the code expires after a while — reopen this
+   screen if it times out).
+2. In the app's **Pair with code** card, enter that IP, pairing port and code
+   and tap **Pair**. (Or **Scan**, then tap *Use for pairing* on the
+   "Pairing" result to prefill IP/port.)
+3. The app pairs, learns the TV's current connect port automatically, saves
+   the TV as a *Wireless debugging* device and connects. No on-TV "Allow"
+   prompt is involved — the code *is* the authorization.
+
+The connect port changes whenever the TV's adbd restarts (reboot, toggling
+wireless debugging), so the app re-discovers it over mDNS
+(`_adb-tls-connect._tcp`) on every connect and falls back to the saved port.
+If discovery is blocked on your router, add the TV manually with
+*Wireless debugging* mode and the IP/port from the TV's Wireless debugging
+screen.
 
 ---
 
@@ -106,13 +133,17 @@ app/src/main/java/com/atvremote/app/
 ├── adb/
 │   ├── AdbPacket.kt         # ADB wire framing (pure JVM, unit-tested)
 │   ├── AndroidKey.kt        # RSA pairing key + adbd public-key blob (tested)
-│   ├── AdbConnection.kt     # handshake, auth, stream multiplexing
+│   ├── AdbConnection.kt     # handshake, auth (+STLS/TLS upgrade), streams
+│   ├── Spake2.kt            # SPAKE2 PAKE over Edwards25519 (pure JVM, tested)
+│   ├── SelfSignedCert.kt    # hand-built DER self-signed cert for TLS (tested)
+│   ├── AdbTls.kt            # TLS 1.3 client certs + keying-material export
+│   ├── Pairing.kt           # 6-digit code pairing (SPAKE2 + AES-GCM, tested)
 │   └── TvClient.kt          # keyevents/text/tap/swipe/launch/capture + reconnect
 ├── data/
 │   ├── KeyCodes.kt          # keycode map, shell quoting (tested)
 │   └── DeviceStore.kt       # saved TVs, custom apps, settings (SharedPreferences)
 ├── net/
-│   └── Discovery.kt         # mDNS (_adb._tcp) discovery + Wake-on-LAN
+│   └── Discovery.kt         # mDNS (_adb / _adb-tls-connect / -pairing) + Wake-on-LAN
 └── ui/
     ├── Theme.kt / Components.kt   # palette, pressable/haptic controls
     ├── RemoteHolder.kt            # single state holder wiring UI ↔ client
@@ -148,6 +179,10 @@ web-preview/index.html       # interactive browser prototype of the same UI
 | App tile says "isn't installed" | The package name differs on your box. Tap **+** in the Apps tab and add the exact package (find it with `pm list packages` over ADB). Prime Video on some boxes is `com.amazon.amazonvideo` instead of `com.amazon.amazonvideoLetv`. |
 | Screen capture is black/failed | Some boxes block `screencap` for secure surfaces; the remote controls still work normally. |
 | Discovery finds nothing | mDNS is sometimes blocked by router "AP isolation" — add the TV manually by IP. On Android 13+ allow the Nearby Wi-Fi permission prompt. |
+| "doesn't speak plain ADB" / TLS-ish first bytes | You used the **Wireless debugging** port with plain-ADB settings. Either use port **5555** (Network debugging), or pair with the 6-digit code and choose **Wireless debugging**. |
+| Wireless pairing says "wrong code" | Codes expire quickly and are single-use. Reopen *Pair with code* on the TV and enter the fresh code (and its current pairing port) right away. |
+| Wireless TV keeps failing after a reboot | Its connect port changed. The app re-discovers it automatically; if your router blocks mDNS, update the port from the TV's Wireless debugging screen (Add manually → Wireless debugging). |
+| Pairing fails on an older phone | Wireless pairing needs Android 9+ (TLS export) and TLS 1.3 (Android 10+ in practice). Plain Network debugging on port 5555 works on any supported phone. |
 
 ---
 
@@ -159,6 +194,9 @@ web-preview/index.html       # interactive browser prototype of the same UI
 - Power button sends `KEYCODE_POWER`. Many boxes wake on any key; fully
   turning off may require a long-press on the physical remote — the app
   tells you when it sends Power.
+- Wireless debugging (TLS) requires the *phone* to support TLS 1.3
+  (Android 10+) for the encrypted connection and Android 9+ for pairing;
+  plain port-5555 debugging works regardless.
 - Release builds currently ship with minification disabled (see
   `app/build.gradle.kts`); `proguard-rules.pro` is ready when you flip it on.
 

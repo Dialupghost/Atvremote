@@ -76,6 +76,15 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
     var isConnected: Boolean = false
         private set
 
+    /**
+     * True when this session upgraded to TLS (Android 11+ Wireless debugging)
+     * instead of plain ADB. Set during [connect]; read by the UI layer after
+     * a successful connection.
+     */
+    @Volatile
+    var isTls: Boolean = false
+        private set
+
     /** Invoked (on the reader thread) when the connection drops for any reason. */
     var onDisconnected: ((cause: Throwable?) -> Unit)? = null
 
@@ -119,6 +128,7 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
         onAuthPromptShown: () -> Unit
     ) {
         disconnectQuietly()
+        isTls = false
         val newSocket = Socket()
         newSocket.tcpNoDelay = true
         newSocket.keepAlive = true
@@ -164,8 +174,8 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
                     firstBytes[0] == 0x16.toByte() && firstBytes[1] == 0x03.toByte()
                 val hint = if (looksLikeTls) {
                     " Those first bytes are a TLS handshake — this port belongs to Android's" +
-                        " Wireless debugging, which uses a different protocol than plain ADB." +
-                        " For Network debugging use port 5555."
+                        " Wireless debugging. Pair this phone with the 6-digit code from the TV" +
+                        " (Devices screen → Pair with code), or use port 5555 for Network debugging."
                 } else {
                     ""
                 }
@@ -208,6 +218,36 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
                         sendPacket(AdbCommands.AUTH, AdbCommands.AUTH_RSA_PUBLIC, 0, key.publicKeyPayload(userName))
                     }
                 }
+                AdbCommands.STLS -> {
+                    // Wireless debugging (Android 11+): the TV asks us to switch
+                    // this connection to TLS. Reply STLS, upgrade the socket to
+                    // TLS 1.3 with mutual certificate auth (our certificate is
+                    // only accepted because we paired), then the TV sends its
+                    // CNXN *inside* TLS and the session continues encrypted.
+                    // No token AUTH exchange happens in TLS mode.
+                    sendPacket(AdbCommands.STLS, A_STLS_VERSION, 0)
+                    upgradeToTls(newSocket, host, port)
+                    val tlsIn = input ?: throw IOException("TLS stream unavailable")
+                    val afterTls = try {
+                        AdbPacketCodec.readPacket(tlsIn)
+                    } catch (e: Exception) {
+                        throw HandshakeException(
+                            "The TV didn't finish the secure (TLS) handshake (${e.message}). " +
+                                "If this TV uses Wireless debugging, pair this phone first with " +
+                                "the 6-digit code from the TV screen.",
+                            retryable = false
+                        )
+                    } ?: throw IOException("TV closed the connection during TLS handshake")
+                    if (afterTls.command != AdbCommands.CNXN) {
+                        throw HandshakeException(
+                            "Unexpected packet after TLS handshake: ${describePacket(afterTls)}",
+                            retryable = false
+                        )
+                    }
+                    if (afterTls.arg1 > 0) remoteMaxData = afterTls.arg1
+                    isTls = true
+                    authenticated = true
+                }
                 else -> {
                     throw HandshakeException(
                         "Unexpected packet during handshake: ${describePacket(packet)}",
@@ -221,6 +261,36 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
         isConnected = true
         val reader = Thread({ readerLoop() }, "adb-reader").apply { isDaemon = true }
         reader.start()
+    }
+
+    /**
+     * Wraps the live plaintext socket in TLS 1.3 and performs the handshake.
+     * At this point the buffered plaintext reader has consumed exactly the
+     * STLS packet and the TV is waiting for our ClientHello, so no plaintext
+     * bytes can be stranded in the old buffer when we discard it.
+     */
+    private fun upgradeToTls(plainSocket: Socket, host: String, port: Int) {
+        val factory = AdbTls.sslSocketFactory(key)
+        val sslSocket = factory.createSocket(plainSocket, host, port, true) as javax.net.ssl.SSLSocket
+        AdbTls.requireTls13(sslSocket)
+        sslSocket.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
+        try {
+            sslSocket.startHandshake()
+        } catch (e: Exception) {
+            try {
+                sslSocket.close()
+            } catch (_: Exception) {
+            }
+            throw HandshakeException(
+                "Secure (TLS) handshake with the TV failed (${e.message}). " +
+                    "This TV uses Wireless debugging, which requires pairing first — " +
+                    "on the Devices screen use “Pair with code” with the 6-digit code shown on the TV.",
+                retryable = false
+            )
+        }
+        socket = sslSocket
+        input = java.io.BufferedInputStream(sslSocket.inputStream)
+        output = sslSocket.outputStream
     }
 
     private class CnxAttempt(val maxData: Int, val payload: ByteArray)
@@ -250,6 +320,7 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
             AdbCommands.FAIL -> "FAIL"
             AdbCommands.OKAY -> "OKAY"
             AdbCommands.OPEN -> "OPEN"
+            AdbCommands.STLS -> "STLS"
             AdbCommands.WRTE -> "WRTE"
             else -> "0x${packet.command.toUInt().toString(16)}"
         }
@@ -339,6 +410,7 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
 
     private fun disconnectQuietly() {
         isConnected = false
+        isTls = false
         val allStreams = streams.values.toList()
         streams.clear()
         allStreams.forEach { it.finish() }
@@ -423,6 +495,7 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
 
     private companion object {
         const val A_VERSION: Int = 0x01000000
+        const val A_STLS_VERSION: Int = 0x01000000
         const val A_MAX_DATA: Int = 1024 * 1024
         const val HANDSHAKE_READ_TIMEOUT_MS: Int = 10_000
     }

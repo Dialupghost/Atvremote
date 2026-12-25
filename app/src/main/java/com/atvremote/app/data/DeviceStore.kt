@@ -12,10 +12,22 @@ data class TvDevice(
     val name: String,
     val host: String,
     val port: Int = 5555,
-    val macAddress: String? = null
+    val macAddress: String? = null,
+    /** [MODE_LEGACY] (plain ADB, usually port 5555) or [MODE_TLS] (wireless debugging). */
+    val mode: String = MODE_LEGACY,
+    /** The TV's device GUID, learned during wireless pairing (identifies the cert trust). */
+    val guid: String? = null
 ) {
     val displayName: String get() = name.ifBlank { host }
     val addressLabel: String get() = "$host:$port"
+
+    /** True for Android 11+ Wireless debugging (TLS) devices. */
+    val isTls: Boolean get() = mode == MODE_TLS
+
+    companion object {
+        const val MODE_LEGACY = "legacy"
+        const val MODE_TLS = "tls"
+    }
 }
 
 /** A user-added quick-launch app (Android package name on the TV). */
@@ -60,7 +72,10 @@ class DeviceStore(context: Context) {
                         name = obj.optString("name", ""),
                         host = obj.optString("host", ""),
                         port = obj.optInt("port", 5555),
-                        macAddress = obj.optString("mac", "").ifBlank { null }
+                        macAddress = obj.optString("mac", "").ifBlank { null },
+                        mode = obj.optString("mode", TvDevice.MODE_LEGACY)
+                            .takeIf { it == TvDevice.MODE_TLS } ?: TvDevice.MODE_LEGACY,
+                        guid = obj.optString("guid", "").ifBlank { null }
                     )
                 )
             }
@@ -81,6 +96,8 @@ class DeviceStore(context: Context) {
             obj.put("host", device.host)
             obj.put("port", device.port)
             obj.put("mac", device.macAddress ?: "")
+            obj.put("mode", device.mode)
+            obj.put("guid", device.guid ?: "")
             array.put(obj)
         }
         prefs.edit().putString(KEY_DEVICES, array.toString()).apply()

@@ -48,12 +48,31 @@ class AndroidKey private constructor(
         return signer.sign()
     }
 
-    /** Returns `<base64 struct> <userName>` ready to embed in an AUTH payload. */
-    fun publicKeyPayload(userName: String): ByteArray {
+    /** Signs with SHA256withRSA (used for the wireless-debugging TLS certificate). */
+    fun signSha256(data: ByteArray): ByteArray {
+        val signer = Signature.getInstance("SHA256withRSA")
+        signer.initSign(privateKey)
+        signer.update(data)
+        return signer.sign()
+    }
+
+    /** The persisted RSA private key (for building TLS credentials). */
+    val rsaPrivateKey: RSAPrivateKey get() = privateKey
+
+    /** The RSA public half matching [rsaPrivateKey]. */
+    val rsaPublicKey: RSAPublicKey get() = publicKey
+
+    /** Returns `<base64 struct> <userName>` (no trailing NUL) as AOSP formats it. */
+    fun publicKeyUserString(userName: String): String {
         val pub = publicKey
         val blob = buildPublicKeyBlob(pub.modulus, pub.publicExponent)
         val base64 = Base64.getEncoder().encodeToString(blob)
-        return "$base64 $userName\u0000".toByteArray(Charsets.UTF_8)
+        return "$base64 $userName"
+    }
+
+    /** Returns `<base64 struct> <userName>` ready to embed in an AUTH payload. */
+    fun publicKeyPayload(userName: String): ByteArray {
+        return "${publicKeyUserString(userName)}\u0000".toByteArray(Charsets.UTF_8)
     }
 
     companion object {

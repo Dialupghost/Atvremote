@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.atvremote.app.adb.ConnState
 import com.atvremote.app.data.TvDevice
+import com.atvremote.app.net.TvDiscovery
 import com.atvremote.app.net.WakeOnLan
 
 @Composable
@@ -182,8 +184,20 @@ fun DeviceListScreen(holder: RemoteHolder) {
                     number = "3",
                     text = "Connect below, then press “Allow” on the pairing prompt shown on the TV screen. After that it just works."
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Has a “Wireless debugging” screen instead (Android 11+)? Pair with the 6-digit code below — it works on the random port shown there.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = Palette.Accent
+                )
             }
         }
+
+        Spacer(Modifier.height(16.dp))
+
+        // -- Wireless pairing -----------------------------------------------------
+        PairingCard(holder)
 
         Spacer(Modifier.height(16.dp))
 
@@ -226,7 +240,7 @@ fun DeviceListScreen(holder: RemoteHolder) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (holder.isScanning) {
-                        "Looking for TVs with network debugging on…"
+                        "Looking for TVs with debugging on…"
                     } else {
                         "TVs found on this network will appear here. You can also add one manually below."
                     },
@@ -245,18 +259,51 @@ fun DeviceListScreen(holder: RemoteHolder) {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(found.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
-                            Text("${found.host}:${found.port}", fontSize = 13.sp, color = Palette.TextSecondary)
+                            Text(
+                                buildString {
+                                    append("${found.host}:${found.port}")
+                                    when (found.kind) {
+                                        TvDiscovery.KIND_TLS_CONNECT -> append("  ·  Wireless debugging")
+                                        TvDiscovery.KIND_TLS_PAIRING -> append("  ·  Pairing (use the code card above)")
+                                        else -> append("  ·  Network debugging")
+                                    }
+                                },
+                                fontSize = 13.sp,
+                                color = Palette.TextSecondary
+                            )
                         }
-                        GhostButton(
-                            text = "Connect",
-                            height = 42.dp,
-                            hapticsEnabled = holder.settings.haptics,
-                            onClick = {
-                                val device = holder.addDevice(found.name, found.host, found.port, null)
-                                holder.stopDiscovery()
-                                holder.connectTo(device)
-                            }
-                        )
+                        if (found.kind == TvDiscovery.KIND_TLS_PAIRING) {
+                            GhostButton(
+                                text = "Use for pairing",
+                                height = 42.dp,
+                                hapticsEnabled = holder.settings.haptics,
+                                onClick = {
+                                    holder.stopDiscovery()
+                                    holder.fillPairingForm(found.host, found.port)
+                                }
+                            )
+                        } else {
+                            GhostButton(
+                                text = "Connect",
+                                height = 42.dp,
+                                hapticsEnabled = holder.settings.haptics,
+                                onClick = {
+                                    val device = holder.addDevice(
+                                        name = found.name,
+                                        host = found.host,
+                                        port = found.port,
+                                        macAddress = null,
+                                        mode = if (found.kind == TvDiscovery.KIND_TLS_CONNECT) {
+                                            TvDevice.MODE_TLS
+                                        } else {
+                                            TvDevice.MODE_LEGACY
+                                        }
+                                    )
+                                    holder.stopDiscovery()
+                                    holder.connectTo(device)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -342,6 +389,7 @@ fun DeviceListScreen(holder: RemoteHolder) {
                             Text(
                                 buildString {
                                     append(device.addressLabel)
+                                    append(if (device.isTls) "  ·  Wireless debugging" else "  ·  Network debugging")
                                     if (!device.macAddress.isNullOrBlank()) append("  ·  MAC ${device.macAddress}")
                                 },
                                 fontSize = 13.sp,
@@ -393,7 +441,8 @@ fun DeviceListScreen(holder: RemoteHolder) {
 
         Spacer(Modifier.height(12.dp))
         Text(
-            "Tip: phone and TV must be on the same Wi-Fi network. The ADB port is usually 5555.",
+            "Tip: phone and TV must be on the same Wi-Fi network. Network debugging uses port 5555; " +
+                "Wireless debugging (Android 11+) needs pairing with a code first, then connects on the port shown on the TV.",
             fontSize = 12.sp,
             color = Palette.TextSecondary,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -432,6 +481,96 @@ fun DeviceListScreen(holder: RemoteHolder) {
     }
 }
 
+/**
+ * Card for pairing with Android 11+ Wireless debugging: the TV shows an IP
+ * address, a pairing port and a 6-digit code under
+ * Settings → Network → Wireless debugging → Pair with code.
+ */
+@Composable
+private fun PairingCard(holder: RemoteHolder) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Pair with code (Wireless debugging)",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.TextPrimary
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "On the TV open Settings → Network → Wireless debugging → “Pair with code”. " +
+                    "It shows an IP address, a pairing port and a 6-digit code — enter them here quickly (the code expires).",
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+                color = Palette.TextSecondary
+            )
+            Spacer(Modifier.height(14.dp))
+
+            RemoteTextField(
+                value = holder.pairName,
+                onValueChange = { holder.pairName = it; holder.pairingMessage = null },
+                label = "Name (optional)",
+                placeholder = "Living room TV"
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                RemoteTextField(
+                    value = holder.pairHost,
+                    onValueChange = { holder.pairHost = it; holder.pairingMessage = null },
+                    label = "TV IP address",
+                    placeholder = "192.168.1.50",
+                    modifier = Modifier.weight(1.6f),
+                    keyboardType = KeyboardType.Text
+                )
+                RemoteTextField(
+                    value = holder.pairPort,
+                    onValueChange = { holder.pairPort = it.filter { ch -> ch.isDigit() }; holder.pairingMessage = null },
+                    label = "Pairing port",
+                    placeholder = "37193",
+                    modifier = Modifier.weight(1f),
+                    keyboardType = KeyboardType.Number
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            RemoteTextField(
+                value = holder.pairCode,
+                onValueChange = { holder.pairCode = it.filter { ch -> ch.isDigit() }.take(6); holder.pairingMessage = null },
+                label = "6-digit pairing code",
+                placeholder = "123456",
+                keyboardType = KeyboardType.Number
+            )
+
+            val message = holder.pairingMessage
+            if (message != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    message,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = if (holder.pairingBusy) Palette.TextSecondary else Palette.Accent
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            GradientButton(
+                modifier = Modifier.fillMaxWidth(),
+                text = if (holder.pairingBusy) "Pairing…" else "Pair with code",
+                icon = Icons.Filled.Lock,
+                enabled = !holder.pairingBusy,
+                hapticsEnabled = holder.settings.haptics,
+                onClick = { holder.pairWithCode() }
+            )
+        }
+    }
+}
+
 @Composable
 private fun SetupStep(number: String, text: String) {
     Row(
@@ -461,6 +600,7 @@ private fun AddDeviceForm(holder: RemoteHolder) {
     var port by remember { mutableStateOf("5555") }
     var mac by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var wireless by remember { mutableStateOf(false) }
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -474,7 +614,55 @@ private fun AddDeviceForm(holder: RemoteHolder) {
                     color = Palette.TextPrimary
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+
+            // Connection flavor: plain Network debugging (5555) vs the newer
+            // Wireless debugging TLS port (only works after code pairing).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (wireless) {
+                    GhostButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Network debugging",
+                        height = 44.dp,
+                        hapticsEnabled = holder.settings.haptics,
+                        onClick = {
+                            wireless = false
+                            if (port.isEmpty()) port = "5555"
+                            error = null
+                        }
+                    )
+                    GradientButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Wireless debugging",
+                        height = 44.dp,
+                        hapticsEnabled = holder.settings.haptics,
+                        onClick = { }
+                    )
+                } else {
+                    GradientButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Network debugging",
+                        height = 44.dp,
+                        hapticsEnabled = holder.settings.haptics,
+                        onClick = { }
+                    )
+                    GhostButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Wireless debugging",
+                        height = 44.dp,
+                        hapticsEnabled = holder.settings.haptics,
+                        onClick = {
+                            wireless = true
+                            if (port == "5555") port = ""
+                            error = null
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
 
             RemoteTextField(
                 value = name,
@@ -498,8 +686,8 @@ private fun AddDeviceForm(holder: RemoteHolder) {
                 RemoteTextField(
                     value = port,
                     onValueChange = { port = it.filter { ch -> ch.isDigit() }; error = null },
-                    label = "Port",
-                    placeholder = "5555",
+                    label = if (wireless) "Connect port" else "Port",
+                    placeholder = if (wireless) "37193" else "5555",
                     modifier = Modifier.weight(1f),
                     keyboardType = KeyboardType.Number
                 )
@@ -518,10 +706,18 @@ private fun AddDeviceForm(holder: RemoteHolder) {
                 Text(error!!, fontSize = 13.sp, color = Palette.Danger)
             }
 
-            if (port.isNotBlank() && port != "5555") {
+            if (wireless) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Note: Network debugging normally uses port 5555. A different port (like 37193) usually comes from the newer Wireless debugging screen, which needs a different pairing method — if connecting fails, try port 5555.",
+                    "Enter the IP and connect port from the TV's Wireless debugging screen (same IP, different port than pairing). Pair with the code above first if you haven't.",
+                    fontSize = 12.5.sp,
+                    color = Palette.Warning,
+                    lineHeight = 17.sp
+                )
+            } else if (port.isNotBlank() && port != "5555") {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Note: Network debugging normally uses port 5555. If your TV shows a random-looking port under Wireless debugging, pair with the code above and switch this to Wireless debugging.",
                     fontSize = 12.5.sp,
                     color = Palette.Warning,
                     lineHeight = 17.sp
@@ -543,7 +739,8 @@ private fun AddDeviceForm(holder: RemoteHolder) {
                             name = name,
                             host = host.trim(),
                             port = port.toInt(),
-                            macAddress = mac.trim().ifBlank { null }
+                            macAddress = mac.trim().ifBlank { null },
+                            mode = if (wireless) TvDevice.MODE_TLS else TvDevice.MODE_LEGACY
                         )
                         holder.connectTo(device)
                     }

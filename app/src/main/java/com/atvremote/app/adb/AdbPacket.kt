@@ -24,6 +24,7 @@ object AdbCommands {
     const val OKAY: Int = 0x59414b4f  // "OKAY"
     const val OPEN: Int = 0x4e45504f  // "OPEN"
     const val WRTE: Int = 0x45545257  // "WRTE"
+    const val STLS: Int = 0x534C5453  // "STLS" (wireless debugging: switch to TLS)
     const val FAIL: Int = 0x4c494146  // "FAIL" (adbd sends this to reject a handshake/stream)
 
     /** AUTH arg0 values. */
