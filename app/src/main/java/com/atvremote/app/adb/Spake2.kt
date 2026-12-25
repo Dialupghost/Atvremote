@@ -22,7 +22,7 @@ import java.security.SecureRandom
  */
 internal object Edwards25519 {
 
-    val P: BigInteger = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.TWO)
+    val P: BigInteger = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
     val L: BigInteger = BigInteger.ONE.shiftLeft(252)
         .add(BigInteger("27742317777372353535851937790883648493"))
 
