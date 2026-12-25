@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="120" viewBox="0 0 640 120">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/><stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="120" rx="20" fill="#0B1424"/>
+  <rect x="24" y="34" width="136" height="52" rx="16" fill="url(#g)"/>
+  <rect x="176" y="34" width="136" height="52" rx="16" fill="#16223C"/>
+  <rect x="328" y="34" width="136" height="52" rx="16" fill="#16223C"/>
+  <rect x="480" y="34" width="136" height="52" rx="16" fill="#16223C"/>
+  <g fill="#FFFFFF" font-family="Arial, sans-serif" font-size="17" font-weight="bold" text-anchor="middle">
+    <text x="92" y="67">D-Pad</text>
+  </g>
+  <g fill="#93A4BE" font-family="Arial, sans-serif" font-size="17" font-weight="600" text-anchor="middle">
+    <text x="244" y="67">Trackpad</text>
+    <text x="396" y="67">Keys</text>
+    <text x="548" y="67">Apps</text>
+  </g>
+</svg>

@@ -1,0 +1,117 @@
+name: Build APK
+
+# Builds the debug APK (installable as-is — signed with the standard debug
+# key) and runs the JVM unit tests. The APK is published as a workflow
+# artifact on every run; manual runs can also attach it to a GitHub Release.
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Also create a GitHub prerelease with the APK attached"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  build:
+    name: Build & test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      # GitHub's Ubuntu runners ship the Android SDK preinstalled
+      # ($ANDROID_HOME / $ANDROID_SDK_ROOT with cmdline-tools). Install the
+      # exact platform/build-tools this project needs (compileSdk 35).
+      - name: Install Android SDK packages (platform 35)
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "Using SDK root: $SDK_ROOT"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f | head -n 1)"
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
+
+      - name: Build debug APK
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee -a "$RUNNER_TEMP/gradle.log"
+
+      # If anything above failed, leave the relevant log lines as a comment
+      # on this commit so failures are diagnosable from the GitHub API.
+      - name: Post failure log as commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LOG="$RUNNER_TEMP/gradle.log"
+          OUT="$RUNNER_TEMP/comment.md"
+          {
+            echo "### CI failure output — run ${{ github.run_id }}"
+            echo
+            echo '```text'
+            if [ -f "$LOG" ]; then
+              grep -iE "(^e:|error:|failed|exception|failure:)" "$LOG" | tail -n 100
+              echo "----- last lines -----"
+              tail -n 40 "$LOG"
+            else
+              echo "(no gradle log captured)"
+            fi
+            echo '```'
+          } > "$OUT"
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@"$OUT" || true
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATVRemote-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload unit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Create prerelease with APK (manual runs only)
+        if: ${{ inputs.create_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: ATV Remote v1.0.0 (CI build)
+          prerelease: true
+          generate_release_notes: true
+          files: app/build/outputs/apk/debug/*.apk
