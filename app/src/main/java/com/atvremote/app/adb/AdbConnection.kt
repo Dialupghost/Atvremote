@@ -270,19 +270,29 @@ class AdbConnection(private val key: AndroidKey, private val userName: String = 
      * bytes can be stranded in the old buffer when we discard it.
      */
     private fun upgradeToTls(plainSocket: Socket, host: String, port: Int) {
-        val factory = AdbTls.sslSocketFactory(key)
-        val sslSocket = factory.createSocket(plainSocket, host, port, true) as javax.net.ssl.SSLSocket
-        AdbTls.requireTls13(sslSocket)
-        sslSocket.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
+        val sslSocket = try {
+            val factory = AdbTls.sslSocketFactory(key)
+            val ssl = factory.createSocket(plainSocket, host, port, true) as javax.net.ssl.SSLSocket
+            AdbTls.requireTls13(ssl)
+            ssl.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
+            ssl
+        } catch (t: Throwable) {
+            throw HandshakeException(
+                "Could not set up the secure (TLS) connection (${AdbTls.describeFailure(t)}). " +
+                    "This TV uses Wireless debugging, which requires pairing first — " +
+                    "on the Devices screen use “Pair with code” with the 6-digit code shown on the TV.",
+                retryable = false
+            )
+        }
         try {
             sslSocket.startHandshake()
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             try {
                 sslSocket.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             throw HandshakeException(
-                "Secure (TLS) handshake with the TV failed (${e.message}). " +
+                "Secure (TLS) handshake with the TV failed (${AdbTls.describeFailure(t)}). " +
                     "This TV uses Wireless debugging, which requires pairing first — " +
                     "on the Devices screen use “Pair with code” with the 6-digit code shown on the TV.",
                 retryable = false

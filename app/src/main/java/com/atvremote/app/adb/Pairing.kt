@@ -50,28 +50,40 @@ class AdbPairer(private val key: AndroidKey) {
             AdbTls.requireTls13(ssl)
             try {
                 ssl.startHandshake()
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 throw PairingException(
-                    "Could not start a secure connection to the TV for pairing (${e.message}). " +
-                        "Make sure you used the *pairing* port shown on the TV's " +
-                        "\"Pair with code\" screen, and that the phone and TV share a Wi-Fi network."
+                    "Could not start a secure connection to the TV for pairing " +
+                        "(${AdbTls.describeFailure(t)}). Make sure you used the *pairing* port " +
+                        "shown on the TV's \"Pair with code\" screen, and that the phone and TV " +
+                        "share a Wi-Fi network."
                 )
             }
             ssl
         } catch (e: PairingException) {
             plainSocket.close()
             throw e
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             plainSocket.close()
-            throw PairingException("Could not connect to the TV at $host:$port for pairing (${e.message}).")
+            throw PairingException(
+                "Could not set up the secure pairing connection (${AdbTls.describeFailure(t)})."
+            )
         }
 
         try {
             return pairOverTls(sslSocket, cleanCode)
+        } catch (e: PairingException) {
+            throw e
+        } catch (t: Throwable) {
+            // Never let an unexpected Error (native linkage, reflection, ...)
+            // escape and crash the app: turn it into a diagnosable message.
+            throw PairingException(
+                "Pairing failed unexpectedly (${AdbTls.describeFailure(t)}). " +
+                    "Please try again; if it repeats, this exact text helps diagnose it."
+            )
         } finally {
             try {
                 sslSocket.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }

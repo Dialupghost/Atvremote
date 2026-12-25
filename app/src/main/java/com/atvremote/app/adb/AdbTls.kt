@@ -69,6 +69,27 @@ object AdbTls {
      */
     fun exportKeyingMaterial(socket: SSLSocket, length: Int): ByteArray {
         val label = "adb-label\u0000"
+        val failures = mutableListOf<String>()
+
+        // Preferred: the standard SSLSocket API (Android API 28+). Conscrypt
+        // UTF-8 encodes the label, so the trailing NUL we need is preserved.
+        try {
+            val method = SSLSocket::class.java.getMethod(
+                "exportKeyingMaterial",
+                String::class.java,
+                ByteArray::class.java,
+                Int::class.javaPrimitiveType
+            )
+            val result = method.invoke(socket, label, null, length)
+            if (result is ByteArray) return result
+            failures.add("SSLSocket exporter returned no data")
+        } catch (t: Throwable) {
+            failures.add("SSLSocket exporter: ${describeFailure(t)}")
+        }
+
+        // Fallback: Conscrypt's static helper (used by other Android ADB
+        // libraries). Class loading/static-init or native-link problems
+        // surface as Errors, hence catch(Throwable) everywhere here.
         try {
             val conscrypt = Class.forName("org.conscrypt.Conscrypt")
             val method = conscrypt.getMethod(
@@ -80,25 +101,26 @@ object AdbTls {
             )
             val result = method.invoke(null, socket, label, null, length)
             if (result is ByteArray) return result
-        } catch (_: Exception) {
-            // Fall through to the standard SSLSocket API.
+            failures.add("Conscrypt exporter returned no data")
+        } catch (t: Throwable) {
+            failures.add("Conscrypt exporter: ${describeFailure(t)}")
         }
-        try {
-            val method = SSLSocket::class.java.getMethod(
-                "exportKeyingMaterial",
-                String::class.java,
-                ByteArray::class.java,
-                Int::class.javaPrimitiveType
-            )
-            val result = method.invoke(socket, label, null, length)
-            if (result is ByteArray) return result
-        } catch (_: Exception) {
-            // Reported below.
-        }
+
         throw IOException(
             "This Android version cannot export TLS keying material, which wireless " +
-                "pairing needs (Android 9 or newer is required)."
+                "pairing needs (Android 9 or newer is required). Details: ${failures.joinToString("; ")}"
         )
+    }
+
+    /** One-line description of a failure, unwrapping reflection's InvocationTargetException. */
+    internal fun describeFailure(t: Throwable): String {
+        val root = if (t is java.lang.reflect.InvocationTargetException) {
+            t.targetException ?: t
+        } else {
+            t
+        }
+        val message = root.message?.takeIf { it.isNotBlank() } ?: "(no message)"
+        return "${root.javaClass.simpleName}: $message"
     }
 
     /** Pins the socket to TLS 1.3 (adbd requires exactly TLS 1.3). */

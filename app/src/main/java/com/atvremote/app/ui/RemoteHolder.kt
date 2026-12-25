@@ -286,6 +286,7 @@ class RemoteHolder(context: Context) {
         pairingMessage = "Pairing… if the TV shows a code, make sure it matches."
         val name = pairName.trim()
         ioExecutor.execute {
+            var pairedDevice: TvDevice? = null
             try {
                 val guid = client.pairWithCode(host, port, code)
                 // Learn the current connect port so the TV can be used immediately.
@@ -298,7 +299,7 @@ class RemoteHolder(context: Context) {
                     mode = TvDevice.MODE_TLS,
                     guid = guid
                 )
-                pairingBusy = false
+                pairedDevice = device
                 pairingMessage = if (connectPort != null) {
                     "Paired with ${device.displayName}! Connecting…"
                 } else {
@@ -307,10 +308,24 @@ class RemoteHolder(context: Context) {
                         "(Wireless debugging)."
                 }
                 toast = "Paired with ${device.displayName}"
-                connectTo(device)
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
+                // Catch Throwable (not just Exception): native/reflection
+                // linkage problems surface as Errors and must never crash.
+                android.util.Log.e("ATVRemote", "Pairing failed", t)
+                pairingMessage = "Pairing failed (${com.atvremote.app.adb.AdbTls.describeFailure(t)}). " +
+                    "Try again with a fresh code from the TV."
+            } finally {
                 pairingBusy = false
-                pairingMessage = e.message ?: "Pairing failed. Try again with a fresh code from the TV."
+            }
+            // Connect outside the pairing try/catch so a connection problem
+            // can never be misreported as (or crash out of) pairing.
+            val device = pairedDevice
+            if (device != null) {
+                try {
+                    connectTo(device)
+                } catch (t: Throwable) {
+                    android.util.Log.e("ATVRemote", "Post-pairing connect failed", t)
+                }
             }
         }
     }

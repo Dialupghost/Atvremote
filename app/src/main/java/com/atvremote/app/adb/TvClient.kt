@@ -216,7 +216,18 @@ class TvClient(private val keyDir: File) {
      * device GUID on success. Throws [PairingException] with a friendly message.
      */
     fun pairWithCode(host: String, port: Int, code: String): String {
-        return AdbPairer(key).pair(host, port, code)
+        try {
+            return AdbPairer(key).pair(host, port, code)
+        } catch (e: PairingException) {
+            throw e
+        } catch (t: Throwable) {
+            // Defense in depth: pairing must never crash the app (native or
+            // reflection linkage failures arrive as Errors, not Exceptions).
+            throw PairingException(
+                "Pairing failed unexpectedly (${AdbTls.describeFailure(t)}). " +
+                    "Please try again; if it repeats, this exact text helps diagnose it."
+            )
+        }
     }
 
     private fun friendlyError(e: Exception): String {

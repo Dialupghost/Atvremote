@@ -64,7 +64,7 @@ class TvDiscovery(context: Context) {
             try {
                 manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
                 startedCount++
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // Try the next service type.
             }
         }
@@ -144,7 +144,7 @@ class TvDiscovery(context: Context) {
 
         try {
             manager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             finish(null)
             return
         }
